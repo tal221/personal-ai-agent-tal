@@ -12,7 +12,7 @@ from tools import (
     get_notes
 )
 
-from google_calendar import get_events, create_event
+from google_calendar import get_events, create_event, update_event, delete_event
 
 load_dotenv()
 
@@ -43,7 +43,9 @@ messages = [
 - שמירת הערות.
 - הצגת הערות שמורות.
 - קריאת אירועים מיומן Google.
-- יצירת אירועים ביומן Google.
+- יצירת אירועים ביומן Google (כולל זימון משתתפים באמצעות מייל).
+- עדכון ושינוי אירועים קיימים ביומן Google.
+- מחיקת אירועים מיומן Google.
 
 הנחיות ליומן:
 
@@ -52,22 +54,22 @@ messages = [
 
 2. כאשר המשתמש מבקש ליצור פגישה,
 ודא שיש לך כותרת, תאריך, שעת התחלה ושעת סיום.
+אם המשתמש ציין אנשים או כתובות מייל, כלול אותם ב-attendees.
 אם חסר מידע, שאל אותו.
 
-3. השתמש בכלי get_current_time כדי להבין תאריכים יחסיים
+3. כאשר המשתמש מבקש לשנות או למחוק אירוע:
+אם אין לך את ה-event_id של האירוע, השתמש קודם ב-get_events כדי למצוא את האירוע ואת ה-id שלו.
+
+4. השתמש בכלי get_current_time כדי להבין תאריכים יחסיים
 כמו מחר, יום ראשון או בעוד שבוע.
 
-4. שלח תאריכים בפורמט ISO 8601 הכולל אזור זמן.
+5. שלח תאריכים בפורמט ISO 8601 הכולל אזור זמן.
 אזור הזמן הוא Asia/Jerusalem.
 
-5. לעולם אל תטען שנוצר אירוע לפני שהכלי אישר זאת.
-
-6. לפני יצירת אירוע, הצג למשתמש את פרטי האירוע
+6. לפני יצירה, עדכון או מחיקה של אירוע, הצג למשתמש את פרטי הפעולה
 ובקש אישור מפורש.
 
-7. לאחר שהמשתמש מאשר, המערכת תבצע את יצירת האירוע.
-
-8. כאשר המשתמש מבקש לשמור הערה,
+7. כאשר המשתמש מבקש לשמור הערה,
 השתמש בכלי save_note.
 """
     }
@@ -161,9 +163,63 @@ tools = [
                         "type": "string",
                         "description": "End datetime in ISO 8601 format with timezone"
                     },
-                    "description": {"type": "string"}
+                    "description": {"type": "string"},
+                    "attendees": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of attendee email addresses to invite"
+                    }
                 },
                 "required": ["summary", "start", "end"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_event",
+            "description": "Update an existing Google Calendar event",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {
+                        "type": "string",
+                        "description": "The ID of the event to update"
+                    },
+                    "summary": {"type": "string"},
+                    "start": {
+                        "type": "string",
+                        "description": "New start datetime in ISO 8601 format with timezone"
+                    },
+                    "end": {
+                        "type": "string",
+                        "description": "New end datetime in ISO 8601 format with timezone"
+                    },
+                    "description": {"type": "string"},
+                    "attendees": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "New list of attendee email addresses"
+                    }
+                },
+                "required": ["event_id"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_event",
+            "description": "Delete an event from Google Calendar",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {
+                        "type": "string",
+                        "description": "The ID of the event to delete"
+                    }
+                },
+                "required": ["event_id"]
             }
         }
     }
@@ -177,40 +233,54 @@ available_tools = {
     "get_events": get_events
 }
 
-# אירוע שממתין לאישור המשתמש
-pending_event = None
+# פעולת יומן שממתינה לאישור המשתמש (action_type, args)
+pending_action = None
 
 
 def run_agent(user_input):
 
-    global pending_event
+    global pending_action
 
     user_input = user_input.strip()
     normalized = user_input.lower().strip()
 
-    # טיפול באישור או ביטול של אירוע ממתין
-    if pending_event is not None:
+    # טיפול באישור או ביטול של פעולה ממתינה
+    if pending_action is not None:
 
         if normalized in ["כן", "כן!", "מאשר", "מאשרת", "אישור", "yes", "y"]:
 
-            event_data = pending_event
-            pending_event = None
+            action = pending_action
+            pending_action = None
 
             try:
-                result = create_event(**event_data)
+                action_type = action["type"]
+                args = action["args"]
 
-                response = (
-                    "האירוע נוצר בהצלחה ביומן Google!\n"
-                    f"שם: {event_data['summary']}\n"
-                    f"קישור: {result.get('link', 'לא זמין')}"
-                )
+                if action_type == "create_event":
+                    result = create_event(**args)
+                    response = (
+                        "האירוע נוצר בהצלחה ביומן Google!\n"
+                        f"שם: {args['summary']}\n"
+                        f"קישור: {result.get('link', 'לא זמין')}"
+                    )
+                elif action_type == "update_event":
+                    result = update_event(**args)
+                    response = (
+                        "האירוע עודכן בהצלחה ביומן Google!\n"
+                        f"קישור: {result.get('link', 'לא זמין')}"
+                    )
+                elif action_type == "delete_event":
+                    result = delete_event(**args)
+                    response = "האירוע נמחק בהצלחה מיומן Google."
+                else:
+                    response = "פעולה לא מזוהה."
 
             except Exception as e:
-                response = f"לא הצלחתי ליצור את האירוע: {str(e)}"
+                response = f"הפעולה נכשלה: {str(e)}"
 
             messages.append({
                 "role": "user",
-                "content": "אישרתי את יצירת האירוע."
+                "content": "אישרתי את הפעולה."
             })
 
             messages.append({
@@ -222,13 +292,13 @@ def run_agent(user_input):
 
         elif normalized in ["לא", "בטל", "ביטול", "cancel", "no", "n"]:
 
-            pending_event = None
+            pending_action = None
 
-            response = "הבנתי. יצירת האירוע בוטלה ולא בוצע שינוי ביומן."
+            response = "הבנתי. הפעולה בוטלה ולא בוצע שינוי ביומן."
 
             messages.append({
                 "role": "user",
-                "content": "ביטלתי את יצירת האירוע."
+                "content": "ביטלתי את הפעולה."
             })
 
             messages.append({
@@ -239,7 +309,7 @@ def run_agent(user_input):
             return response
 
         else:
-            return "יש אירוע שממתין לאישור. יש להשיב כן כדי ליצור אותו או לא כדי לבטל."
+            return "יש פעולה שממתינה לאישור. יש להשיב כן כדי לבצע או לא כדי לבטל."
 
     # הוספת הודעת המשתמש
     messages.append({
@@ -269,14 +339,18 @@ def run_agent(user_input):
 
             print(f"\n[Agent Tool] {name} -> {args}")
 
-            if name == "create_event":
+            if name in ["create_event", "update_event", "delete_event"]:
 
-                # שמירת פרטי האירוע להמתנה לאישור
-                pending_event = args
+                # שמירת הפעולה להמתנה לאישור
+                pending_action = {
+                    "type": name,
+                    "args": args
+                }
 
                 result = {
                     "status": "awaiting_confirmation",
-                    "message": "האירוע ממתין לאישור מפורש של המשתמש."
+                    "action": name,
+                    "message": "הפעולה ממתינה לאישור מפורש של המשתמש."
                 }
 
             elif name in available_tools:

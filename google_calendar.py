@@ -79,7 +79,7 @@ def get_events(days=1):
     return results
 
 
-def create_event(summary, start, end, description=""):
+def create_event(summary, start, end, description="", attendees=None):
 
     service = get_calendar_service()
 
@@ -96,9 +96,21 @@ def create_event(summary, start, end, description=""):
         }
     }
 
+    if attendees:
+        # attendees can be a list of strings (emails) or dicts with 'email'
+        formatted_attendees = []
+        for attendee in attendees:
+            if isinstance(attendee, str):
+                formatted_attendees.append({"email": attendee.strip()})
+            elif isinstance(attendee, dict) and "email" in attendee:
+                formatted_attendees.append({"email": attendee["email"].strip()})
+        if formatted_attendees:
+            event["attendees"] = formatted_attendees
+
     created = service.events().insert(
         calendarId="primary",
-        body=event
+        body=event,
+        sendUpdates="all"
     ).execute()
 
     return {
@@ -106,3 +118,63 @@ def create_event(summary, start, end, description=""):
         "id": created["id"],
         "link": created.get("htmlLink")
     }
+
+
+def delete_event(event_id):
+
+    service = get_calendar_service()
+
+    service.events().delete(
+        calendarId="primary",
+        eventId=event_id,
+        sendUpdates="all"
+    ).execute()
+
+    return {
+        "status": "deleted",
+        "id": event_id
+    }
+
+
+def update_event(event_id, summary=None, start=None, end=None, description=None, attendees=None):
+
+    service = get_calendar_service()
+
+    event = service.events().get(calendarId="primary", eventId=event_id).execute()
+
+    if summary is not None:
+        event["summary"] = summary
+    if description is not None:
+        event["description"] = description
+    if start is not None:
+        event["start"] = {
+            "dateTime": start,
+            "timeZone": TIMEZONE
+        }
+    if end is not None:
+        event["end"] = {
+            "dateTime": end,
+            "timeZone": TIMEZONE
+        }
+    if attendees is not None:
+        formatted_attendees = []
+        for attendee in attendees:
+            if isinstance(attendee, str):
+                formatted_attendees.append({"email": attendee.strip()})
+            elif isinstance(attendee, dict) and "email" in attendee:
+                formatted_attendees.append({"email": attendee["email"].strip()})
+        event["attendees"] = formatted_attendees
+
+    updated = service.events().update(
+        calendarId="primary",
+        eventId=event_id,
+        body=event,
+        sendUpdates="all"
+    ).execute()
+
+    return {
+        "status": "updated",
+        "id": updated["id"],
+        "link": updated.get("htmlLink")
+    }
+
